@@ -36,7 +36,8 @@ func (e permanentError) Unwrap() error { return e.error }
 // the dead-letter queue.
 func Permanent(err error) error { return permanentError{err} }
 
-func isPermanent(err error) bool {
+// IsPermanent reports whether err was marked with Permanent.
+func IsPermanent(err error) bool {
 	var p permanentError
 	return errors.As(err, &p)
 }

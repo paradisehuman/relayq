@@ -266,7 +266,7 @@ func (p *Pool) settle(j job.Job, err, cause error) Outcome {
 	case errors.Is(cause, errShutdown):
 		outcome = Released
 		record = func(ctx context.Context) error { return p.store.Release(ctx, ref) }
-	case isPermanent(err) || j.Attempt >= j.MaxAttempts:
+	case IsPermanent(err) || j.Attempt >= j.MaxAttempts:
 		outcome = Buried
 		record = func(ctx context.Context) error { return p.store.Bury(ctx, ref, describe(j, err, cause)) }
 	default:
