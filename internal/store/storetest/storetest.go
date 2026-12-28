@@ -56,7 +56,8 @@ func Run(t *testing.T, open func(t *testing.T) store.Store) {
 	}
 }
 
-func spec(typ string) job.Spec {
+// Spec returns a plain job spec of the given type.
+func Spec(typ string) job.Spec {
 	return job.Spec{Type: typ, Payload: []byte(`{"n":1}`), MaxAttempts: 3, Timeout: 30 * time.Second}
 }
 
@@ -119,7 +120,7 @@ func get(t *testing.T, s store.Store, id int64) job.Job {
 }
 
 func enqueueRecordsTheSpec(t *testing.T, s store.Store) {
-	sp := spec("a")
+	sp := Spec("a")
 	sp.IdempotencyKey = "k"
 	id := enqueue(t, s, sp).ID
 	j := get(t, s, id)
@@ -135,7 +136,7 @@ func enqueueRecordsTheSpec(t *testing.T, s store.Store) {
 }
 
 func idempotencyKey(t *testing.T, s store.Store) {
-	sp := spec("a")
+	sp := Spec("a")
 	sp.IdempotencyKey = "order-1"
 	first := enqueue(t, s, sp)
 	second, created, err := s.Enqueue(context.Background(), sp)
@@ -146,7 +147,7 @@ func idempotencyKey(t *testing.T, s store.Store) {
 }
 
 func idempotencyKeyRace(t *testing.T, s store.Store) {
-	sp := spec("a")
+	sp := Spec("a")
 	sp.IdempotencyKey = "same"
 	var (
 		wg      sync.WaitGroup
@@ -178,7 +179,7 @@ func claimOrder(t *testing.T, s store.Store) {
 	now := time.Now()
 	var want []int64
 	for _, age := range []time.Duration{time.Minute, 3 * time.Minute, 2 * time.Minute} {
-		sp := spec("a")
+		sp := Spec("a")
 		sp.RunAt = now.Add(-age)
 		want = append(want, enqueue(t, s, sp).ID)
 	}
@@ -198,9 +199,9 @@ func claimOrder(t *testing.T, s store.Store) {
 }
 
 func claimTypes(t *testing.T, s store.Store) {
-	enqueue(t, s, spec("a"))
-	b := enqueue(t, s, spec("b"))
-	c := enqueue(t, s, spec("c"))
+	enqueue(t, s, Spec("a"))
+	b := enqueue(t, s, Spec("b"))
+	c := enqueue(t, s, Spec("c"))
 	got := claim(t, s, 10, longLease, "b", "c")
 	if len(got) != 2 || got[0].ID+got[1].ID != b.ID+c.ID {
 		t.Fatalf("claimed %+v, want only jobs %d and %d", got, b.ID, c.ID)
@@ -208,7 +209,7 @@ func claimTypes(t *testing.T, s store.Store) {
 }
 
 func claimScheduled(t *testing.T, s store.Store) {
-	sp := spec("a")
+	sp := Spec("a")
 	sp.Delay = 150 * time.Millisecond
 	enqueue(t, s, sp)
 	if got := claim(t, s, 1, longLease); len(got) != 0 {
@@ -221,7 +222,7 @@ func claimScheduled(t *testing.T, s store.Store) {
 func claimRace(t *testing.T, s store.Store) {
 	const total = 200
 	for range total {
-		enqueue(t, s, spec("a"))
+		enqueue(t, s, Spec("a"))
 	}
 	var (
 		wg   sync.WaitGroup
@@ -263,7 +264,7 @@ func claimRace(t *testing.T, s store.Store) {
 }
 
 func complete(t *testing.T, s store.Store) {
-	enqueue(t, s, spec("a"))
+	enqueue(t, s, Spec("a"))
 	j := claimOne(t, s, longLease)
 	check(t, s.Complete(context.Background(), store.RefOf(j)))
 	if got := get(t, s, j.ID); got.State != job.Succeeded || got.FinishedAt.IsZero() {
@@ -273,7 +274,7 @@ func complete(t *testing.T, s store.Store) {
 }
 
 func retry(t *testing.T, s store.Store) {
-	enqueue(t, s, spec("a"))
+	enqueue(t, s, Spec("a"))
 	j := claimOne(t, s, longLease)
 	check(t, s.Retry(context.Background(), store.RefOf(j), 150*time.Millisecond, "boom"))
 	if got := get(t, s, j.ID); got.State != job.Pending || got.LastError != "boom" || got.Attempt != 1 {
@@ -289,7 +290,7 @@ func retry(t *testing.T, s store.Store) {
 }
 
 func bury(t *testing.T, s store.Store) {
-	enqueue(t, s, spec("a"))
+	enqueue(t, s, Spec("a"))
 	j := claimOne(t, s, longLease)
 	check(t, s.Bury(context.Background(), store.RefOf(j), "fatal"))
 	if got := get(t, s, j.ID); got.State != job.Dead || got.LastError != "fatal" || got.FinishedAt.IsZero() {
@@ -301,7 +302,7 @@ func bury(t *testing.T, s store.Store) {
 }
 
 func release(t *testing.T, s store.Store) {
-	enqueue(t, s, spec("a"))
+	enqueue(t, s, Spec("a"))
 	j := claimOne(t, s, longLease)
 	check(t, s.Release(context.Background(), store.RefOf(j)))
 	again := claimOne(t, s, longLease)
@@ -311,7 +312,7 @@ func release(t *testing.T, s store.Store) {
 }
 
 func extend(t *testing.T, s store.Store) {
-	enqueue(t, s, spec("a"))
+	enqueue(t, s, Spec("a"))
 	j := claimOne(t, s, shortLease)
 	check(t, s.Extend(context.Background(), store.RefOf(j), longLease))
 	time.Sleep(2 * shortLease)
@@ -322,7 +323,7 @@ func extend(t *testing.T, s store.Store) {
 }
 
 func reapRetries(t *testing.T, s store.Store) {
-	enqueue(t, s, spec("a"))
+	enqueue(t, s, Spec("a"))
 	j := claimOne(t, s, shortLease)
 	time.Sleep(2 * shortLease)
 	if r := must[store.Reaped](t)(s.ReapExpired(context.Background())); r != (store.Reaped{Retried: 1}) {
@@ -334,7 +335,7 @@ func reapRetries(t *testing.T, s store.Store) {
 }
 
 func reapBuries(t *testing.T, s store.Store) {
-	sp := spec("a")
+	sp := Spec("a")
 	sp.MaxAttempts = 1
 	enqueue(t, s, sp)
 	j := claimOne(t, s, shortLease)
@@ -349,7 +350,7 @@ func reapBuries(t *testing.T, s store.Store) {
 
 func fencing(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	enqueue(t, s, spec("a"))
+	enqueue(t, s, Spec("a"))
 	stale := store.RefOf(claimOne(t, s, shortLease))
 	time.Sleep(2 * shortLease)
 	must[store.Reaped](t)(s.ReapExpired(ctx))
@@ -369,7 +370,7 @@ func fencing(t *testing.T, s store.Store) {
 
 func requeue(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	id := enqueue(t, s, spec("a")).ID
+	id := enqueue(t, s, Spec("a")).ID
 	_, err := s.Requeue(ctx, id)
 	wantErr(t, err, store.ErrConflict)
 	check(t, s.Bury(ctx, store.RefOf(claimOne(t, s, longLease)), "fatal"))
@@ -385,14 +386,14 @@ func requeue(t *testing.T, s store.Store) {
 
 func deleteJob(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	id := enqueue(t, s, spec("a")).ID
+	id := enqueue(t, s, Spec("a")).ID
 	j := claimOne(t, s, longLease)
 	wantErr(t, s.Delete(ctx, id), store.ErrConflict)
 	check(t, s.Bury(ctx, store.RefOf(j), "x"))
 	check(t, s.Delete(ctx, id))
 	wantErr(t, s.Delete(ctx, id), store.ErrNotFound)
 
-	pending := enqueue(t, s, spec("a")).ID
+	pending := enqueue(t, s, Spec("a")).ID
 	check(t, s.Delete(ctx, pending))
 	if got := claim(t, s, 1, longLease); len(got) != 0 {
 		t.Fatal("claimed a deleted job")
@@ -400,7 +401,7 @@ func deleteJob(t *testing.T, s store.Store) {
 }
 
 func deleteFreesKey(t *testing.T, s store.Store) {
-	sp := spec("a")
+	sp := Spec("a")
 	sp.IdempotencyKey = "k"
 	check(t, s.Delete(context.Background(), enqueue(t, s, sp).ID))
 	enqueue(t, s, sp)
@@ -410,7 +411,7 @@ func list(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	var ids []int64
 	for _, typ := range []string{"a", "b", "a", "a"} {
-		ids = append(ids, enqueue(t, s, spec(typ)).ID)
+		ids = append(ids, enqueue(t, s, Spec(typ)).ID)
 	}
 	check(t, s.Bury(ctx, store.RefOf(claimOne(t, s, longLease)), "x")) // ids[0]
 
@@ -442,9 +443,9 @@ func list(t *testing.T, s store.Store) {
 func stats(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	for range 5 {
-		enqueue(t, s, spec("a"))
+		enqueue(t, s, Spec("a"))
 	}
-	later := spec("a")
+	later := Spec("a")
 	later.Delay = time.Hour
 	enqueue(t, s, later)
 
@@ -461,7 +462,7 @@ func stats(t *testing.T, s store.Store) {
 func prune(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	for range 3 {
-		enqueue(t, s, spec("a"))
+		enqueue(t, s, Spec("a"))
 	}
 	jobs := claim(t, s, 2, longLease)
 	check(t, s.Complete(ctx, store.RefOf(jobs[0])))
@@ -480,7 +481,7 @@ func prune(t *testing.T, s store.Store) {
 }
 
 func wake(t *testing.T, s store.Store) {
-	enqueue(t, s, spec("a"))
+	enqueue(t, s, Spec("a"))
 	select {
 	case <-s.Wake():
 	case <-time.After(2 * time.Second):
