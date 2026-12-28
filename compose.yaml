@@ -1,0 +1,32 @@
+# Three relayq nodes sharing one Postgres:
+#   docker compose up --build
+# Dashboards: http://localhost:8080, :8081 and :8082
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: relayq
+      POSTGRES_PASSWORD: relayq # reachable only from inside this compose network
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "relayq", "-h", "127.0.0.1"]
+      interval: 1s
+      retries: 30
+
+  relayq:
+    build: .
+    environment:
+      RELAYQ_DATABASE_URL: postgres://relayq:relayq@postgres:5432/relayq
+    # The API has no authentication, so publish it on this machine only.
+    ports:
+      - "127.0.0.1:8080-8082:8080"
+    deploy:
+      replicas: 3
+    depends_on:
+      postgres:
+        condition: service_healthy
+    stop_grace_period: 30s # longer than -drain-timeout
+
+volumes:
+  postgres:

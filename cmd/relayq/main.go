@@ -141,7 +141,13 @@ func openStore(ctx context.Context, cfg config, log *slog.Logger) (store.Store, 
 	return postgres.Open(ctx, cfg.databaseURL)
 }
 
+// buildVersion is set by the linker for release builds.
+var buildVersion string
+
 func version() string {
+	if buildVersion != "" {
+		return buildVersion
+	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		return info.Main.Version
 	}
