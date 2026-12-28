@@ -220,45 +220,46 @@ func claimScheduled(t *testing.T, s store.Store) {
 }
 
 func claimRace(t *testing.T, s store.Store) {
-	const total = 200
-	for range total {
-		enqueue(t, s, Spec("a"))
-	}
-	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		seen = map[int64]int{}
+	const (
+		rounds   = 30
+		claimers = 8
+		limit    = 3
 	)
-	for w := range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
+	// Every round, all claimers go after the same few jobs at the same moment.
+	for range rounds {
+		want := map[int64]bool{}
+		for range claimers * limit / 2 {
+			want[enqueue(t, s, Spec("a")).ID] = true
+		}
+		start := make(chan struct{})
+		claims := make(chan []job.Job, claimers)
+		for w := range claimers {
+			go func() {
+				<-start
 				jobs, err := s.Claim(context.Background(), store.ClaimParams{
-					Worker: fmt.Sprint(w), Types: []string{"a"}, Limit: 7, Lease: longLease,
+					Worker: fmt.Sprint(w), Types: []string{"a"}, Limit: limit, Lease: longLease,
 				})
 				if err != nil {
 					t.Error(err)
-					return
 				}
-				if len(jobs) == 0 {
-					return
+				claims <- jobs
+			}()
+		}
+		close(start)
+		for range claimers {
+			for _, j := range <-claims {
+				if !want[j.ID] {
+					t.Fatalf("job %d was claimed twice", j.ID)
 				}
-				mu.Lock()
-				for _, j := range jobs {
-					seen[j.ID]++
-				}
-				mu.Unlock()
+				delete(want, j.ID)
 			}
-		}()
-	}
-	wg.Wait()
-	if len(seen) != total {
-		t.Fatalf("claimed %d distinct jobs, want %d", len(seen), total)
-	}
-	for id, n := range seen {
-		if n != 1 {
-			t.Fatalf("job %d claimed %d times", id, n)
+		}
+		// SKIP LOCKED may leave jobs behind for the next claim, never lose them.
+		for _, j := range claim(t, s, len(want)+1, longLease) {
+			delete(want, j.ID)
+		}
+		if len(want) != 0 {
+			t.Fatalf("%d jobs were never claimed", len(want))
 		}
 	}
 }
