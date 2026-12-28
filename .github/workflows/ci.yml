@@ -28,7 +28,7 @@ jobs:
           --health-interval 2s
           --health-retries 20
     env:
-      RELAYQ_TEST_DATABASE_URL: postgres://relayq:relayq@localhost:5432/relayq?pool_max_conns=4
+      RELAYQ_TEST_DATABASE_URL: postgres://relayq:relayq@localhost:5432/relayq
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
