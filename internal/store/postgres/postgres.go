@@ -21,8 +21,9 @@ const pruneBatch = 5000
 
 // Store is a queue backed by one Postgres table.
 type Store struct {
-	pool *pgxpool.Pool
-	wake chan struct{}
+	pool      *pgxpool.Pool
+	completer *completer
+	wake      chan struct{}
 }
 
 var _ store.Store = (*Store)(nil)
@@ -37,7 +38,9 @@ func Open(ctx context.Context, url string) (*Store, error) {
 		pool.Close()
 		return nil, fmt.Errorf("migrate database: %w", err)
 	}
-	return &Store{pool: pool, wake: make(chan struct{}, 1)}, nil
+	s := &Store{pool: pool, wake: make(chan struct{}, 1)}
+	s.completer = newCompleter(s.completeAll)
+	return s, nil
 }
 
 const columns = `j.id, j.type, j.payload, j.state, j.attempt, j.max_attempts, j.timeout_ms, j.fence, j.run_at,
@@ -151,7 +154,33 @@ func (s *Store) Extend(ctx context.Context, ref store.Ref, lease time.Duration) 
 }
 
 func (s *Store) Complete(ctx context.Context, ref store.Ref) error {
-	return s.update(ctx, ref, `state = 'succeeded', finished_at = now(), lease_until = NULL`)
+	return s.completer.complete(ctx, ref)
+}
+
+const completeSQL = `
+UPDATE jobs j
+SET state = 'succeeded', finished_at = now(), lease_until = NULL
+FROM unnest($1::bigint[], $2::bigint[]) AS claim(id, fence)
+WHERE j.id = claim.id AND j.fence = claim.fence AND j.state = 'running'
+RETURNING j.id, j.fence`
+
+// completeAll marks jobs succeeded and returns the refs that still held theirs.
+func (s *Store) completeAll(ctx context.Context, refs []store.Ref) (map[store.Ref]bool, error) {
+	ids, fences := make([]int64, len(refs)), make([]int64, len(refs))
+	for i, r := range refs {
+		ids[i], fences[i] = r.ID, r.Fence
+	}
+	rows, err := s.pool.Query(ctx, completeSQL, ids, fences)
+	if err != nil {
+		return nil, err
+	}
+	done := make(map[store.Ref]bool, len(refs))
+	var ref store.Ref
+	_, err = pgx.ForEachRow(rows, []any{&ref.ID, &ref.Fence}, func() error {
+		done[ref] = true
+		return nil
+	})
+	return done, err
 }
 
 func (s *Store) Retry(ctx context.Context, ref store.Ref, delay time.Duration, reason string) error {
@@ -288,7 +317,12 @@ func (s *Store) Stats(ctx context.Context) (store.Stats, error) {
 // polling.
 func (s *Store) Wake() <-chan struct{}          { return s.wake }
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
-func (s *Store) Close()                         { s.pool.Close() }
+
+// Close waits for writes in flight. No job may be completed after it.
+func (s *Store) Close() {
+	s.completer.close()
+	s.pool.Close()
+}
 
 func (s *Store) nudge() {
 	select {
