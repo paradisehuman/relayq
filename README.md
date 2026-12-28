@@ -61,12 +61,12 @@ Every node is identical and there is no leader. Nodes never talk to each other, 
 
 ```mermaid
 stateDiagram-v2
+    direction LR
     [*] --> pending: enqueue
-    pending --> running: claimed once due
+    pending --> running: claimed when due
+    running --> pending: retry, shutdown or lost lease
     running --> succeeded: handler returns nil
-    running --> pending: failed, attempts left (after backoff)
-    running --> pending: node shut down or lease expired
-    running --> dead: out of attempts, or a permanent error
+    running --> dead: out of attempts or permanent error
     dead --> pending: requeue
     succeeded --> [*]: pruned after 24h
 ```
