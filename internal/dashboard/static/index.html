@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>relayq</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>relayq</h1>
+  <p id="status" role="status">Connecting…</p>
+</header>
+<main>
+  <section aria-label="Jobs by state" class="tiles">
+    <div class="tile"><span class="label">Ready</span><span class="value" id="ready">–</span></div>
+    <div class="tile"><span class="label">Scheduled</span><span class="value" id="scheduled">–</span></div>
+    <div class="tile"><span class="label">Running</span><span class="value" id="running">–</span></div>
+    <div class="tile"><span class="label">Succeeded</span><span class="value" id="succeeded">–</span></div>
+    <div class="tile"><span class="label">Dead</span><span class="value" id="dead">–</span></div>
+  </section>
+
+  <section class="card">
+    <h2>Jobs waiting for a worker, last 2 minutes</h2>
+    <div id="chart">
+      <svg role="img" aria-label="Ready jobs over the last two minutes"></svg>
+      <div id="tooltip" hidden><strong></strong> <span></span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="bar">
+      <h2>Jobs</h2>
+      <label>State
+        <select id="state">
+          <option value="">All</option>
+          <option value="pending">Pending</option>
+          <option value="running">Running</option>
+          <option value="succeeded">Succeeded</option>
+          <option value="dead">Dead letters</option>
+        </select>
+      </label>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>ID</th><th>Type</th><th>State</th><th>Attempt</th><th>Worker</th><th>Payload</th><th>Last error</th><th><span class="sr">Actions</span></th></tr></thead>
+        <tbody id="jobs"></tbody>
+      </table>
+    </div>
+    <p id="empty" hidden>No jobs here.</p>
+    <button id="more" hidden>Show more</button>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

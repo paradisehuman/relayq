@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/paradisehuman/relayq/internal/dashboard"
 	"github.com/paradisehuman/relayq/internal/job"
 	"github.com/paradisehuman/relayq/internal/store"
 )
@@ -69,6 +70,7 @@ func New(cfg Config) *API {
 	if cfg.Metrics != nil {
 		mux.Handle("GET /metrics", cfg.Metrics)
 	}
+	mux.Handle("GET /", dashboard.Handler())
 	a.handler = refuseCrossSiteWrites(mux)
 	return a
 }
