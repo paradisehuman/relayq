@@ -19,8 +19,10 @@ import (
 	"github.com/paradisehuman/relayq/internal/api"
 	"github.com/paradisehuman/relayq/internal/backoff"
 	"github.com/paradisehuman/relayq/internal/handlers"
+	"github.com/paradisehuman/relayq/internal/metrics"
 	"github.com/paradisehuman/relayq/internal/store"
 	"github.com/paradisehuman/relayq/internal/store/memory"
+	"github.com/paradisehuman/relayq/internal/store/postgres"
 	"github.com/paradisehuman/relayq/internal/worker"
 )
 
@@ -64,12 +66,17 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, listening func(net
 	}
 	defer st.Close()
 
+	stats := store.NewStatsCache(st, time.Second)
+	mtr := metrics.New(stats)
 	jobTypes := handlers.Builtin(cfg.webhookHosts)
 	a := api.New(api.Config{
 		Store:              st,
 		Types:              jobTypes.Types(),
 		DefaultMaxAttempts: cfg.maxAttempts,
 		DefaultTimeout:     cfg.jobTimeout,
+		Stats:              stats,
+		OnEnqueue:          mtr.JobEnqueued,
+		Metrics:            mtr.Handler(),
 		Logger:             log,
 	})
 	srv := &http.Server{
@@ -96,7 +103,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, listening func(net
 	// metrics cover the shutdown.
 	var poolErr error
 	if cfg.concurrency > 0 {
-		poolErr = worker.New(st, jobTypes, worker.Config{
+		pool := worker.New(st, jobTypes, worker.Config{
 			Node:            cfg.node,
 			Concurrency:     cfg.concurrency,
 			PollInterval:    cfg.poll,
@@ -108,7 +115,10 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, listening func(net
 			SettleRetryWait: 100 * time.Millisecond,
 			Backoff:         backoff.Policy{Base: cfg.backoffBase, Max: cfg.backoffMax},
 			Logger:          log,
-		}).Run(ctx)
+			Observer:        mtr,
+		})
+		mtr.WatchWorkers(pool.Busy, cfg.concurrency)
+		poolErr = pool.Run(ctx)
 	}
 	<-ctx.Done()
 
@@ -123,9 +133,12 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, listening func(net
 	return errors.Join(poolErr, shutdownErr, serveErr)
 }
 
-func openStore(_ context.Context, _ config, log *slog.Logger) (store.Store, error) {
-	log.Warn("no -database-url: jobs are kept in memory and lost on exit")
-	return memory.New(), nil
+func openStore(ctx context.Context, cfg config, log *slog.Logger) (store.Store, error) {
+	if cfg.databaseURL == "" {
+		log.Warn("no -database-url: jobs are kept in memory and lost on exit")
+		return memory.New(), nil
+	}
+	return postgres.Open(ctx, cfg.databaseURL)
 }
 
 func version() string {

@@ -8,9 +8,12 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/paradisehuman/relayq/internal/store/postgres/pgtest"
 )
 
 type node struct {
@@ -119,6 +122,66 @@ func TestShutdownFinishesRunningJobsAndStaysObservable(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("node did not stop")
+	}
+}
+
+func TestNodesShareOneQueue(t *testing.T) {
+	t.Parallel()
+	dbURL := pgtest.URL(t)
+	a := startNode(t, "-node", "a", "-concurrency", "2", "-poll-interval", "5ms", "-database-url", dbURL)
+	startNode(t, "-node", "b", "-concurrency", "2", "-poll-interval", "5ms", "-database-url", dbURL)
+	var paths []string
+	for range 40 {
+		paths = append(paths, a.enqueue(`{"type":"sleep","payload":{"ms":10}}`))
+	}
+	ran := map[any]int{}
+	for _, p := range paths {
+		j := a.waitState(p, "succeeded")
+		if j["attempt"] != 1.0 {
+			t.Errorf("job ran more than once: %v", j)
+		}
+		ran[j["worker"]]++
+	}
+	if ran["a"] == 0 || ran["b"] == 0 {
+		t.Errorf("work was not shared: %v", ran)
+	}
+}
+
+func TestMetricsCoverTheJobLifecycle(t *testing.T) {
+	t.Parallel()
+	n := startNode(t, "-backoff-base", "1ms")
+	n.waitState(n.enqueue(`{"type":"flaky","payload":{"failures":1}}`), "succeeded")
+	n.waitState(n.enqueue(`{"type":"flaky","payload":{"failures":1},"max_attempts":1}`), "dead")
+	want := []string{
+		`relayq_jobs_enqueued_total{type="flaky"} 2`,
+		`relayq_job_attempts_total{outcome="succeeded",type="flaky"} 1`,
+		`relayq_job_attempts_total{outcome="retried",type="flaky"} 1`,
+		`relayq_job_attempts_total{outcome="dead",type="flaky"} 1`,
+		`relayq_job_duration_seconds_count{type="flaky"} 3`,
+		`relayq_job_wait_seconds_count{type="flaky"} 3`,
+		`relayq_jobs{state="succeeded"} 1`,
+		`relayq_jobs{state="dead"} 1`,
+		`relayq_workers{status="busy"} 0`,
+		`relayq_workers{status="total"} 10`,
+	}
+	// A job's state is visible just before its attempt is counted, and gauges
+	// may be cached, so allow the numbers a moment to settle.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		resp, err := http.Get(n.base + "/metrics")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		missing := slices.DeleteFunc(slices.Clone(want), func(s string) bool { return strings.Contains(string(body), s+"\n") })
+		if len(missing) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("missing from /metrics:\n%s", strings.Join(missing, "\n"))
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
